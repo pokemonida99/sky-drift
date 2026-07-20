@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>天際狂飆 SKY DRIFT</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#1a1a2e;
+    font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;
+    -webkit-user-select:none;user-select:none;touch-action:none}
+  #game{display:block;width:100%;height:100%}
+  .hud{position:fixed;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.55);z-index:5;pointer-events:none}
+  #speedHud{left:16px;top:14px;font-size:15px;font-weight:600}
+  #speedHud b{font-size:34px;font-style:italic;letter-spacing:1px}
+  #distHud{right:16px;top:14px;text-align:right;font-size:14px;font-weight:600}
+  #distHud b{font-size:24px}
+  #overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(20,15,45,.55);backdrop-filter:blur(3px);z-index:10;color:#fff;text-align:center;cursor:pointer}
+  #overlay h1{font-size:min(11vw,64px);margin:0 0 6px;font-style:italic;letter-spacing:2px;
+    background:linear-gradient(180deg,#fff,#ffd23f);-webkit-background-clip:text;background-clip:text;color:transparent;
+    filter:drop-shadow(0 4px 10px rgba(0,0,0,.5))}
+  #overlay h2{font-size:min(5vw,20px);margin:0 0 26px;font-weight:500;color:#ffd8ea;letter-spacing:6px}
+  #overlay p{font-size:min(4.2vw,16px);line-height:1.9;margin:0 0 30px;color:#e8e8ff}
+  #overlay .go{font-size:min(5vw,20px);font-weight:700;color:#ffd23f;animation:blink 1.1s infinite}
+  @keyframes blink{50%{opacity:.25}}
+  #msg{position:fixed;left:50%;top:26%;transform:translateX(-50%);font-size:min(8vw,40px);font-weight:800;
+    font-style:italic;color:#ff5470;text-shadow:0 3px 12px rgba(0,0,0,.6);z-index:6;opacity:0;transition:opacity .2s;pointer-events:none}
+  #nosHud{left:16px;top:60px;display:flex;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:1px}
+  #nosBar{width:110px;height:10px;border:1px solid rgba(255,255,255,.65);border-radius:6px;overflow:hidden;background:rgba(0,0,0,.25)}
+  #nosFill{height:100%;width:100%;background:linear-gradient(90deg,#37c7ff,#7df9ff)}
+  #sndBtn{position:fixed;left:14px;top:92px;z-index:8;width:38px;height:38px;border-radius:50%;
+    border:1px solid rgba(255,255,255,.4);background:rgba(0,0,0,.3);color:#fff;font-size:17px;cursor:pointer}
+  .tbtn{position:fixed;bottom:20px;z-index:8;border-radius:50%;border:1px solid rgba(255,255,255,.45);
+    background:rgba(255,255,255,.14);color:#fff;display:none;align-items:center;justify-content:center;
+    -webkit-tap-highlight-color:transparent}
+  .tbtn.on{background:rgba(255,255,255,.4)}
+  #btnL{left:18px;width:78px;height:78px;font-size:30px}
+  #btnR{left:112px;width:78px;height:78px;font-size:30px}
+  #btnB{right:122px;bottom:26px;width:64px;height:64px;font-size:15px}
+  #btnN{right:20px;width:88px;height:88px;font-size:19px;font-weight:900;letter-spacing:1px;
+    border:2px solid #ffb52e;background:rgba(255,140,20,.30);color:#ffd23f;
+    box-shadow:0 0 20px rgba(255,150,40,.55);text-shadow:0 1px 4px rgba(0,0,0,.5)}
+  #btnN.on{background:rgba(70,200,255,.45);border-color:#7df9ff;color:#e8fbff;box-shadow:0 0 26px rgba(80,210,255,.8)}
+  @media (pointer:coarse){.tbtn{display:flex}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="speedHud"><b id="speedVal">0</b> km/h</div>
+<div class="hud" id="distHud">距離 <b id="distVal">0</b> m<br><span style="font-size:12px;opacity:.85">最佳 <span id="bestVal">0</span> m</span></div>
+<div class="hud" id="nosHud"><div id="nosBar"><div id="nosFill"></div></div>NOS</div>
+<div id="msg"></div>
+<button id="sndBtn" title="音效">🔇</button>
+<div class="tbtn" id="btnL">◀</div>
+<div class="tbtn" id="btnR">▶</div>
+<div class="tbtn" id="btnB">煞車</div>
+<div class="tbtn" id="btnN">NOS</div>
+<div id="overlay">
+  <h1>天際狂飆</h1>
+  <h2>SKY DRIFT</h2>
+  <p>← → 或 A D：轉向　　↓ / Space：煞車　　↑ / Shift / N：氮氣加速<br>油門全自動・手機用螢幕按鈕操控・小心別衝出天空跑道！</p>
+  <div class="go">點擊 或 按任意鍵 開始</div>
+</div>
+<script>
+(function(){
+'use strict';
+// ============ 基本設定 ============
+const SEG_LEN   = 200;          // 每段路長（世界單位）
+const ROAD_W    = 2100;         // 路面半寬
+const CAM_H     = 1150;         // 攝影機高度
+const DRAW_DIST = 220;          // 繪製段數
+const FOV       = 100;
+const CAM_DEPTH = 1/Math.tan((FOV/2)*Math.PI/180);
+const MAX_SPEED = 14500;        // 單位/秒
+const ACCEL     = MAX_SPEED/7;
+const BRAKE     = -MAX_SPEED/1.4;
+const CENTRIF   = 0.17;         // 離心力
+const CAR_W     = 640;          // 車輛世界寬度（碰撞用）
+const RUMBLE    = 2;            // 護欄條紋長度（段）
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let W=0,H=0;
+function resize(){ W=canvas.width=window.innerWidth; H=canvas.height=window.innerHeight; }
+window.addEventListener('resize',resize); resize();
+
+// ============ 賽道 ============
+const segments=[];
+const lastY=()=> segments.length ? segments[segments.length-1].p2.world.y : 0;
+const ease={
+  in:(a,b,p)=>a+(b-a)*p*p,
+  out:(a,b,p)=>a+(b-a)*(1-(1-p)*(1-p)),
+  inOut:(a,b,p)=>a+(b-a)*(-Math.cos(p*Math.PI)/2+0.5)
+};
+function addSegment(curve,y){
+  const n=segments.length;
+  segments.push({
+    index:n, curve,
+    p1:{world:{x:0,y:lastY(),z:n*SEG_LEN},camera:{},screen:{}},
+    p2:{world:{x:0,y:y,z:(n+1)*SEG_LEN},camera:{},screen:{}},
+    clip:0
+  });
+}
+function addRoad(enter,hold,leave,curve,yChange){
+  const startY=lastY(), endY=startY+yChange*SEG_LEN, total=enter+hold+leave;
+  for(let i=0;i<enter;i++) addSegment(ease.in(0,curve,i/enter), ease.inOut(startY,endY,i/total));
+  for(let i=0;i<hold;i++)  addSegment(curve, ease.inOut(startY,endY,(enter+i)/total));
+  for(let i=0;i<leave;i++) addSegment(ease.inOut(curve,0,i/leave), ease.inOut(startY,endY,(enter+hold+i)/total));
+}
+// 賽道設計：彎道 + 起伏
+addRoad(40,40,40,  0,   0);
+addRoad(40,50,40,  3,  10);
+addRoad(30,40,30, -4,   0);
+addRoad(40,60,40,  0,  45);   // 大上坡
+addRoad(40,50,40,  4, -15);
+addRoad(30,30,30, -3,  15);
+addRoad(40,50,40, -5, -35);   // 下坡右急彎
+addRoad(30,40,30,  0,   0);
+addRoad(40,40,40,  2,  25);
+addRoad(40,50,40, -4, -10);
+addRoad(30,40,30,  5,   0);
+addRoad(50,40,50,  0, -lastY()/SEG_LEN); // 收回地平
+const N = segments.length;
+const TRACK_LEN = N*SEG_LEN;
+
+// ============ 雲朵 ============
+const clouds=[];
+for(let i=0;i<16;i++){
+  clouds.push({ x:Math.random(), y:0.08+Math.random()*0.55, s:0.5+Math.random()*1.4,
+                drift:4+Math.random()*10, a:0.35+Math.random()*0.4, p:0.3+Math.random()*0.7 });
+}
+
+// ============ 交通車 ============
+const carColors=[
+  {body:'#37d353',shade:'#1f9c38',light:'#ffd23f'},
+  {body:'#d24bd2',shade:'#9c2f9c',light:'#ffd23f'},
+  {body:'#ff8c2e',shade:'#c96317',light:'#ffe08a'},
+  {body:'#f2f2f2',shade:'#b8bcc4',light:'#ffd23f'},
+  {body:'#ff5470',shade:'#c22b48',light:'#ffe08a'}
+];
+const cars=[];
+for(let i=0;i<16;i++){
+  cars.push({
+    z:Math.random()*TRACK_LEN,
+    offset:(Math.random()*1.6-0.8),
+    speed:MAX_SPEED*(0.28+Math.random()*0.35),
+    color:carColors[i%carColors.length]
+  });
+}
+
+// ============ 狀態 ============
+const NITRO_MAX  = 100;
+const NITRO_DRAIN= 40;          // 每秒消耗
+const NITRO_REGEN= 12;          // 每秒回充
+const BOOST_CAP  = 1.42;        // 氮氣極速倍率
+const st={
+  mode:'ready',            // ready | play | fall
+  position:0, speed:0, playerX:0, fallT:0, skyX:0, t:0,
+  nitro:NITRO_MAX, boost:false, nitroLow:false,
+  dist:0, best:+(localStorage.getItem('skydrift_best')||0)
+};
+const keys={left:false,right:false,brake:false,nitro:false};
+
+// ============ 輸入 ============
+function start(){
+  if(st.mode!=='ready') return;
+  st.mode='play';
+  document.getElementById('overlay').style.display='none';
+  initAudio();
+}
+window.addEventListener('keydown',e=>{
+  if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space'].includes(e.code)) e.preventDefault();
+  start();
+  if(e.code==='ArrowLeft'||e.code==='KeyA') keys.left=true;
+  if(e.code==='ArrowRight'||e.code==='KeyD') keys.right=true;
+  if(e.code==='ArrowDown'||e.code==='Space') keys.brake=true;
+  if(e.code==='ArrowUp'||e.code==='KeyN'||e.code==='ShiftLeft'||e.code==='ShiftRight') keys.nitro=true;
+});
+window.addEventListener('keyup',e=>{
+  if(e.code==='ArrowLeft'||e.code==='KeyA') keys.left=false;
+  if(e.code==='ArrowRight'||e.code==='KeyD') keys.right=false;
+  if(e.code==='ArrowDown'||e.code==='Space') keys.brake=false;
+  if(e.code==='ArrowUp'||e.code==='KeyN'||e.code==='ShiftLeft'||e.code==='ShiftRight') keys.nitro=false;
+});
+document.getElementById('overlay').addEventListener('click',start);
+// 觸控 + 滑鼠通用按鈕綁定（支援多點觸控）
+const bindBtn=(id,key)=>{
+  const el=document.getElementById(id);
+  const down=e=>{e.preventDefault();start();keys[key]=true;el.classList.add('on');};
+  const up  =e=>{e.preventDefault();keys[key]=false;el.classList.remove('on');};
+  el.addEventListener('touchstart',down,{passive:false});
+  el.addEventListener('touchend',up,{passive:false});
+  el.addEventListener('touchcancel',up,{passive:false});
+  el.addEventListener('mousedown',down);
+  el.addEventListener('mouseup',up);
+  el.addEventListener('mouseleave',up);
+  el.addEventListener('contextmenu',e=>e.preventDefault());
+};
+bindBtn('btnL','left'); bindBtn('btnR','right');
+bindBtn('btnB','brake'); bindBtn('btnN','nitro');
+canvas.addEventListener('touchstart',start,{passive:true});
+
+// ============ 音效（引擎） ============
+let audio=null, soundOn=false;
+function initAudio(){
+  if(audio) return;
+  try{
+    const ac=new (window.AudioContext||window.webkitAudioContext)();
+    const osc=ac.createOscillator(); osc.type='sawtooth';
+    const osc2=ac.createOscillator(); osc2.type='square';
+    const gain=ac.createGain(); gain.gain.value=0;
+    const filt=ac.createBiquadFilter(); filt.type='lowpass'; filt.frequency.value=500;
+    osc.connect(filt); osc2.connect(filt); filt.connect(gain); gain.connect(ac.destination);
+    osc.start(); osc2.start();
+    audio={ac,osc,osc2,gain};
+  }catch(err){ audio=null; }
+}
+document.getElementById('sndBtn').addEventListener('click',function(){
+  initAudio(); if(!audio) return;
+  soundOn=!soundOn; this.textContent=soundOn?'🔊':'🔇';
+  if(audio.ac.state==='suspended') audio.ac.resume();
+});
+function updateAudio(){
+  if(!audio) return;
+  const pct=st.speed/MAX_SPEED;
+  audio.osc.frequency.value=55+pct*160;
+  audio.osc2.frequency.value=28+pct*80;
+  audio.gain.gain.value=(soundOn&&st.mode!=='ready')?0.035+pct*0.05:0;
+}
+
+// ============ 投影 ============
+function project(p,camX,camY,camZ){
+  p.camera.x=p.world.x-camX;
+  p.camera.y=p.world.y-camY;
+  p.camera.z=p.world.z-camZ;
+  const s=CAM_DEPTH/p.camera.z;
+  p.screen.scale=s;
+  p.screen.x=Math.round(W/2 + s*p.camera.x*W/2);
+  p.screen.y=Math.round(H/2 - s*p.camera.y*H/2);
+  p.screen.w=Math.round(s*ROAD_W*W/2);
+}
+function poly(x1,y1,x2,y2,x3,y3,x4,y4,color){
+  ctx.fillStyle=color;
+  ctx.beginPath();
+  ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.lineTo(x3,y3);ctx.lineTo(x4,y4);
+  ctx.closePath();ctx.fill();
+}
+
+// ============ 車輛繪製（車尾視角） ============
+function drawCar(cx,by,w,c,isPlayer,steer,flameT){
+  if(w<4) return;
+  const h=w*0.6;
+  ctx.save();
+  ctx.translate(cx,by);
+  if(isPlayer) ctx.rotate(steer*0.045);
+  // 陰影
+  ctx.fillStyle='rgba(10,10,30,0.35)';
+  ctx.beginPath(); ctx.ellipse(0,0,w*0.55,w*0.09,0,0,Math.PI*2); ctx.fill();
+  // 排氣火焰（玩家）
+  if(isPlayer && st.speed>MAX_SPEED*0.08 && st.mode==='play'){
+    const boost=st.boost;
+    for(const fx of [-0.30,-0.19,0.19,0.30]){
+      const fl=(0.5+Math.sin(flameT*40+fx*90)*0.25+Math.random()*0.25)
+               *w*(boost?0.48:0.22)*(0.5+st.speed/MAX_SPEED);
+      const g=ctx.createLinearGradient(0,0,0,fl);
+      if(boost){
+        g.addColorStop(0,'#e8fbff');g.addColorStop(0.35,'#37c7ff');g.addColorStop(1,'rgba(130,60,255,0)');
+      }else{
+        g.addColorStop(0,'#fff6c9');g.addColorStop(0.4,'#ffb52e');g.addColorStop(1,'rgba(255,60,20,0)');
+      }
+      ctx.fillStyle=g;
+      ctx.beginPath();
+      ctx.moveTo(fx*w-w*(boost?0.05:0.035),0); ctx.lineTo(fx*w+w*(boost?0.05:0.035),0); ctx.lineTo(fx*w,fl);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  // 車輪
+  ctx.fillStyle='#15151c';
+  rrect(-w*0.52,-h*0.30,w*0.15,h*0.30,w*0.03);
+  rrect( w*0.37,-h*0.30,w*0.15,h*0.30,w*0.03);
+  // 車身下段
+  const bodyG=ctx.createLinearGradient(0,-h*0.62,0,0);
+  bodyG.addColorStop(0,lighten(c.body,28)); bodyG.addColorStop(0.55,c.body); bodyG.addColorStop(1,c.shade);
+  ctx.fillStyle=bodyG;
+  rrect(-w*0.5,-h*0.62,w,h*0.62,w*0.07);
+  // 車頂 / 車窗
+  ctx.fillStyle=c.shade;
+  ctx.beginPath();
+  ctx.moveTo(-w*0.36,-h*0.60);
+  ctx.lineTo(-w*0.28,-h*0.98); ctx.lineTo(w*0.28,-h*0.98); ctx.lineTo(w*0.36,-h*0.60);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#101623';
+  ctx.beginPath();
+  ctx.moveTo(-w*0.30,-h*0.62);
+  ctx.lineTo(-w*0.24,-h*0.93); ctx.lineTo(w*0.24,-h*0.93); ctx.lineTo(w*0.30,-h*0.62);
+  ctx.closePath(); ctx.fill();
+  // 尾燈
+  ctx.save();
+  ctx.shadowColor='#ff2038'; ctx.shadowBlur=w*0.09;
+  ctx.fillStyle='#ff2038';
+  rrect(-w*0.44,-h*0.52,w*0.20,h*0.10,w*0.02);
+  rrect( w*0.24,-h*0.52,w*0.20,h*0.10,w*0.02);
+  ctx.restore();
+  // 中央飾條
+  ctx.fillStyle='rgba(255,255,255,0.55)';
+  rrect(-w*0.16,-h*0.40,w*0.32,h*0.035,w*0.015);
+  // 保險桿
+  ctx.fillStyle='rgba(0,0,0,0.35)';
+  rrect(-w*0.46,-h*0.16,w*0.92,h*0.10,w*0.03);
+  // 後視鏡（玩家）
+  if(isPlayer){
+    ctx.fillStyle=c.body;
+    rrect(-w*0.60,-h*0.80,w*0.10,h*0.07,w*0.02);
+    rrect( w*0.50,-h*0.80,w*0.10,h*0.07,w*0.02);
+  }
+  ctx.restore();
+}
+function rrect(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();ctx.fill();
+}
+function lighten(hex,amt){
+  const n=parseInt(hex.slice(1),16);
+  const r=Math.min(255,(n>>16)+amt),g=Math.min(255,((n>>8)&255)+amt),b=Math.min(255,(n&255)+amt);
+  return `rgb(${r},${g},${b})`;
+}
+
+// ============ 天空 ============
+function drawSky(){
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#8fa8e8'); g.addColorStop(0.35,'#c9a8dd');
+  g.addColorStop(0.62,'#efa8c4'); g.addColorStop(0.85,'#f6c8a0'); g.addColorStop(1,'#f9d9b8');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // 太陽光暈
+  const sg=ctx.createRadialGradient(W*0.72,H*0.42,0,W*0.72,H*0.42,W*0.5);
+  sg.addColorStop(0,'rgba(255,240,200,0.55)'); sg.addColorStop(1,'rgba(255,240,200,0)');
+  ctx.fillStyle=sg; ctx.fillRect(0,0,W,H);
+  // 雲
+  for(const c of clouds){
+    const span=W*2;
+    let x=((c.x*span + st.skyX*c.p + st.t*c.drift)%span+span)%span - W*0.5;
+    const y=c.y*H, s=c.s*W*0.09;
+    ctx.fillStyle=`rgba(255,244,248,${c.a})`;
+    ctx.beginPath();
+    ctx.ellipse(x,y,s*1.5,s*0.42,0,0,Math.PI*2);
+    ctx.ellipse(x-s*0.9,y+s*0.1,s*0.85,s*0.32,0,0,Math.PI*2);
+    ctx.ellipse(x+s*0.95,y+s*0.12,s*0.9,s*0.3,0,0,Math.PI*2);
+    ctx.ellipse(x+s*0.2,y-s*0.22,s*0.8,s*0.34,0,0,Math.PI*2);
+    ctx.fill();
+  }
+}
+
+// ============ 更新 ============
+function startFall(){
+  st.mode='fall'; st.fallT=0;
+  const m=document.getElementById('msg');
+  m.textContent='衝出跑道！'; m.style.opacity=1;
+}
+function update(dt){
+  st.t+=dt;
+  const baseSeg=segments[Math.floor(st.position/SEG_LEN)%N];
+  const pct=st.speed/MAX_SPEED;
+
+  if(st.mode==='play'){
+    const hpct=Math.min(1.08,pct);         // 氮氣時操控增幅設上限
+    const sdx=dt*2.1*Math.max(0.35,hpct);  // 低速仍保有轉向力
+    if(keys.left)  st.playerX-=sdx;
+    if(keys.right) st.playerX+=sdx;
+    st.playerX-=dt*2.1*hpct*hpct*baseSeg.curve*CENTRIF;
+
+    // 氮氣（耗盡後須回充 25% 才能再用，避免在 0% 抖動）
+    if(st.nitro<=0) st.nitroLow=true;
+    else if(st.nitro>=NITRO_MAX*0.25) st.nitroLow=false;
+    st.boost=keys.nitro && !st.nitroLow && st.nitro>0 && !keys.brake;
+    if(st.boost){
+      st.nitro=Math.max(0,st.nitro-NITRO_DRAIN*dt);
+      st.speed+=ACCEL*2.8*dt;
+    }else{
+      st.nitro=Math.min(NITRO_MAX,st.nitro+NITRO_REGEN*dt);
+      st.speed+=(keys.brake?BRAKE:ACCEL)*dt;
+    }
+    // 壓到護欄減速 + 抖動
+    if(Math.abs(st.playerX)>0.95) st.speed-=st.speed*2.2*dt;
+    // 極速上限：氮氣時提高，放開後平滑降回
+    const cap=st.boost?MAX_SPEED*BOOST_CAP:MAX_SPEED;
+    if(st.speed>cap) st.speed=Math.max(cap,st.speed-MAX_SPEED*0.9*dt);
+    st.speed=Math.max(0,Math.min(MAX_SPEED*BOOST_CAP,st.speed));
+    if(Math.abs(st.playerX)>1.28) startFall();
+  }else if(st.mode==='fall'){
+    st.boost=false;
+    st.fallT+=dt;
+    st.speed=Math.max(0,st.speed-MAX_SPEED*1.5*dt);
+    if(st.fallT>1.3){
+      st.mode='play'; st.playerX=0; st.speed=MAX_SPEED*0.15;
+      document.getElementById('msg').style.opacity=0;
+    }
+  }
+
+  st.position=(st.position+st.speed*dt)%TRACK_LEN;
+  st.dist+=st.speed*dt/45;
+
+  // 交通車
+  for(const car of cars){ car.z=(car.z+car.speed*dt)%TRACK_LEN; }
+
+  // 碰撞
+  if(st.mode==='play'){
+    const playerZ=(st.position+CAM_H*CAM_DEPTH)%TRACK_LEN;
+    const pSeg=Math.floor(playerZ/SEG_LEN)%N;
+    for(const car of cars){
+      const cSeg=Math.floor(car.z/SEG_LEN)%N;
+      if(cSeg===pSeg && Math.abs(st.playerX-car.offset)<CAR_W/ROAD_W*0.95 && st.speed>car.speed){
+        st.speed=car.speed*0.55;
+        st.position=Math.max(0,st.position-SEG_LEN*1.5);
+      }
+    }
+  }
+
+  st.skyX-=baseSeg.curve*pct*dt*220;
+  updateAudio();
+
+  // HUD
+  document.getElementById('speedVal').textContent=Math.round(pct*320);
+  const nf=document.getElementById('nosFill');
+  nf.style.width=st.nitro+'%';
+  nf.style.background=st.boost?'linear-gradient(90deg,#ffb52e,#fff6c9)':'linear-gradient(90deg,#37c7ff,#7df9ff)';
+  document.getElementById('distVal').textContent=Math.round(st.dist);
+  if(st.dist>st.best){
+    st.best=st.dist;
+    localStorage.setItem('skydrift_best',Math.round(st.best));
+  }
+  document.getElementById('bestVal').textContent=Math.round(st.best);
+}
+
+// ============ 繪製 ============
+const COLORS=[
+  {road:'#a8adb6',rumble:'#ffd23f',lane:true},
+  {road:'#a0a5ae',rumble:'#17171c',lane:false}
+];
+function render(){
+  drawSky();
+
+  const baseIdx=Math.floor(st.position/SEG_LEN)%N;
+  const basePct=(st.position%SEG_LEN)/SEG_LEN;
+  const baseSeg=segments[baseIdx];
+  const camY=CAM_H+ease.inOut(baseSeg.p1.world.y,baseSeg.p2.world.y,basePct);
+  const pct=st.speed/MAX_SPEED;
+
+  // 高速震動
+  ctx.save();
+  if(pct>0.6&&st.mode==='play'){
+    ctx.translate((Math.random()-0.5)*pct*3,(Math.random()-0.5)*pct*3);
+  }
+
+  let x=0, dx=-(baseSeg.curve*basePct), maxy=H;
+  for(let n=0;n<DRAW_DIST;n++){
+    const seg=segments[(baseIdx+n)%N];
+    const looped=(baseIdx+n)>=N;
+    const camZ=st.position-(looped?TRACK_LEN:0);
+    project(seg.p1, st.playerX*ROAD_W-x,     camY, camZ);
+    project(seg.p2, st.playerX*ROAD_W-x-dx,  camY, camZ);
+    x+=dx; dx+=seg.curve;
+    seg.clip=maxy;
+    if(seg.p1.camera.z<=CAM_DEPTH || seg.p2.screen.y>=seg.p1.screen.y || seg.p2.screen.y>=maxy) continue;
+
+    const c=COLORS[Math.floor(seg.index/RUMBLE)%2];
+    const roadC=COLORS[Math.floor(seg.index/4)%2].road;
+    const s1=seg.p1.screen, s2=seg.p2.screen;
+    const r1=Math.max(3,s1.w*0.14), r2=Math.max(3,s2.w*0.14);
+    // 路面
+    poly(s1.x-s1.w,s1.y, s1.x+s1.w,s1.y, s2.x+s2.w,s2.y, s2.x-s2.w,s2.y, roadC);
+    // 黑黃護欄
+    poly(s1.x-s1.w-r1,s1.y, s1.x-s1.w,s1.y, s2.x-s2.w,s2.y, s2.x-s2.w-r2,s2.y, c.rumble);
+    poly(s1.x+s1.w,s1.y, s1.x+s1.w+r1,s1.y, s2.x+s2.w+r2,s2.y, s2.x+s2.w,s2.y, c.rumble);
+    // 中線
+    if(c.lane){
+      const l1=s1.w*0.014,l2=s2.w*0.014;
+      poly(s1.x-l1,s1.y, s1.x+l1,s1.y, s2.x+l2,s2.y, s2.x-l2,s2.y,'rgba(255,255,255,0.5)');
+    }
+    // 遠處霧化
+    const fog=1-Math.exp(-Math.pow(n/DRAW_DIST,2)*5);
+    if(fog>0.02){
+      ctx.fillStyle=`rgba(243,196,196,${fog})`;
+      ctx.fillRect(0,s2.y,W,s1.y-s2.y+1);
+    }
+    maxy=s2.y;
+  }
+
+  // 交通車（由遠到近）
+  for(let n=DRAW_DIST-1;n>0;n--){
+    const idx=(baseIdx+n)%N;
+    const seg=segments[idx];
+    for(const car of cars){
+      if(Math.floor(car.z/SEG_LEN)%N!==idx) continue;
+      const p=(car.z%SEG_LEN)/SEG_LEN;
+      const scale=seg.p1.screen.scale+(seg.p2.screen.scale-seg.p1.screen.scale)*p;
+      if(scale<=0) continue;
+      const sx=seg.p1.screen.x+(seg.p2.screen.x-seg.p1.screen.x)*p + scale*car.offset*ROAD_W*W/2;
+      const sy=seg.p1.screen.y+(seg.p2.screen.y-seg.p1.screen.y)*p;
+      const cw=scale*CAR_W*W/2;
+      if(sy>seg.clip+cw) continue;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0,0,W,seg.clip); ctx.clip();
+      drawCar(sx,sy,cw,car.color,false,0,0);
+      ctx.restore();
+    }
+  }
+
+  // 氮氣速度線
+  if(st.boost){
+    const cx=W/2, cy=H*0.42, rOut=Math.max(W,H)*0.78;
+    ctx.strokeStyle='rgba(255,255,255,0.3)';
+    for(let i=0;i<16;i++){
+      const a=(i/16)*Math.PI*2+Math.sin(st.t*7+i)*0.15;
+      const rIn=rOut*(0.5+Math.random()*0.25);
+      ctx.lineWidth=1.5+Math.random()*3;
+      ctx.beginPath();
+      ctx.moveTo(cx+Math.cos(a)*rOut,cy+Math.sin(a)*rOut);
+      ctx.lineTo(cx+Math.cos(a)*rIn, cy+Math.sin(a)*rIn);
+      ctx.stroke();
+    }
+  }
+
+  // 玩家車
+  const pw=Math.max(200,Math.min(W*0.36,420));
+  const steer=(keys.left?-1:0)+(keys.right?1:0);
+  let py=H-pw*0.10, pscale=1, prot=0;
+  if(st.mode==='fall'){
+    py+=st.fallT*st.fallT*H*0.9;
+    pscale=Math.max(0.3,1-st.fallT*0.5);
+    prot=st.fallT*(st.playerX>0?1:-1)*0.8;
+  }
+  const bounce=(st.mode==='play')?Math.sin(st.t*30)*pct*3:0;
+  ctx.save();
+  ctx.translate(W/2,py+bounce);
+  ctx.rotate(prot); ctx.scale(pscale,pscale);
+  drawCar(0,0,pw,{body:'#2196f3',shade:'#0d5fb8',light:'#ffd23f'},true,steer*pct,st.t);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+// ============ 主迴圈（rAF + setInterval 雙驅動，防節流） ============
+let lastT=null;
+function step(ts){
+  if(lastT==null) lastT=ts;
+  const dt=Math.min(0.05,(ts-lastT)/1000);
+  lastT=ts;
+  if(dt<=0) return;
+  update(dt);
+  render();
+}
+function frame(ts){ step(ts); requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+setInterval(()=>step(performance.now()),33);
+})();
+</script>
+</body>
+</html>
